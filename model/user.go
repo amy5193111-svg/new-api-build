@@ -1299,6 +1299,19 @@ func GetUserGroup(id int, fromDB bool) (group string, err error) {
 	return group, nil
 }
 
+// GetUserInviterId 只取用户的邀请人 ID，避免为拿一个字段加载整行。
+func GetUserInviterId(id int) (int, error) {
+	if id <= 0 {
+		return 0, nil
+	}
+	var inviterId int
+	err := DB.Model(&User{}).Where("id = ?", id).Select("inviter_id").Find(&inviterId).Error
+	if err != nil {
+		return 0, err
+	}
+	return inviterId, nil
+}
+
 // GetUserSetting gets setting from Redis first, falls back to DB if needed
 func GetUserSetting(id int, fromDB bool) (settingMap dto.UserSetting, err error) {
 	var setting string

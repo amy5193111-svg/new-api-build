@@ -119,7 +119,7 @@ func GetTopUpInfo(c *gin.Context) {
 		"waffo_min_topup":         setting.WaffoMinTopUp,
 		"waffo_pancake_min_topup": setting.WaffoPancakeMinTopUp,
 		"amount_options":          operation_setting.GetPaymentSetting().AmountOptions,
-		"discount":                operation_setting.GetPaymentSetting().AmountDiscount,
+		"discount":                resolveTopUpDiscountForUser(c),
 		"topup_link":              common.TopUpLink,
 	}
 	common.ApiSuccess(c, data)
@@ -148,7 +148,22 @@ func GetEpayClient() *epay.Client {
 	return withUrl
 }
 
-func getPayMoney(amount float64, group string) float64 {
+// resolveTopUpDiscountForUser 返回「按当前登录用户覆盖后」的档位折扣表。
+// 展示与实付共用 operation_setting.ResolveAmountDiscount，保证一致。
+func resolveTopUpDiscountForUser(c *gin.Context) map[string]float64 {
+	id := c.GetInt("id")
+	if id <= 0 {
+		return operation_setting.GetPaymentSetting().AmountDiscount
+	}
+	group, err := model.GetUserGroup(id, true)
+	if err != nil {
+		group = ""
+	}
+	inviterId, _ := model.GetUserInviterId(id)
+	return operation_setting.ResolveAmountDiscountMap(inviterId, group)
+}
+
+func getPayMoney(amount float64, group string, inviterId int) float64 {
 	dAmount := decimal.NewFromFloat(amount)
 	// 充值金额以“展示类型”为准：
 	// - USD/CNY: 前端传 amount 为金额单位；TOKENS: 前端传 tokens，需要换成 USD 金额
@@ -165,7 +180,7 @@ func getPayMoney(amount float64, group string) float64 {
 	dTopupGroupRatio := decimal.NewFromFloat(topupGroupRatio)
 	dPrice := decimal.NewFromFloat(operation_setting.Price)
 	// apply optional preset discount by the original request amount (if configured), default 1.0
-	discount := operation_setting.GetAmountDiscount(amount)
+	discount := operation_setting.ResolveAmountDiscount(amount, inviterId, group)
 	dDiscount := decimal.NewFromFloat(discount)
 
 	payMoney := dAmount.Mul(dPrice).Mul(dTopupGroupRatio).Mul(dDiscount)
@@ -297,7 +312,8 @@ func RequestEpay(c *gin.Context) {
 		paymentError(c, common.NewMessage("Failed to get the user group"))
 		return
 	}
-	payMoney := getPayMoney(req.Amount, group)
+	inviterId, _ := model.GetUserInviterId(id)
+	payMoney := getPayMoney(req.Amount, group, inviterId)
 	if payMoney < 0.01 {
 		paymentError(c, common.NewMessage("Payment amount is too low"))
 		return
@@ -513,7 +529,8 @@ func RequestAmount(c *gin.Context) {
 		paymentError(c, common.NewMessage("Failed to get the user group"))
 		return
 	}
-	payMoney := getPayMoney(req.Amount, group)
+	inviterId, _ := model.GetUserInviterId(id)
+	payMoney := getPayMoney(req.Amount, group, inviterId)
 	if payMoney <= 0.01 {
 		paymentError(c, common.NewMessage("Payment amount is too low"))
 		return
